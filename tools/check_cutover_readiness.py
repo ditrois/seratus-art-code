@@ -1,0 +1,146 @@
+"""Read-only GitHub cutover preflight. Never deploys, fences, or changes settings.
+
+Run locally with an account that can READ the legacy repository's Actions
+variable and both repositories' runs. Never give public test/build CI that token.
+This is an observation, not an authorization or a cross-repository mutex.
+"""
+import argparse
+import base64
+import json
+import re
+import subprocess
+from datetime import datetime, timezone
+
+REPOSITORY = 'ditrois/seratus-art-code'
+ACTIVE = ('queued', 'in_progress', 'waiting', 'pending', 'requested')
+
+
+def read_api(path, paginate=False):
+    args = ['gh', 'api', '--method', 'GET', path]
+    if paginate:
+        args += ['--paginate', '--slurp']
+    result = subprocess.run(args, capture_output=True, text=True, timeout=90)
+    if result.returncode:
+        # gh's error/body may contain private details. Never echo either stream.
+        raise ValueError('Required GitHub read unavailable; cannot assume safe')
+    return json.loads(result.stdout)
+
+
+def repository(value):
+    if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', value):
+        raise ValueError('Expected an owner/repository name')
+    if value.lower() == REPOSITORY.lower():
+        raise ValueError('Legacy and new deployment sources must be different')
+    return value
+
+
+def active_runs(repo):
+    runs = set()
+    for status in ACTIVE:
+        pages = read_api('repos/'+repo+'/actions/runs?status='+status+'&per_page=100', True)
+        if (not pages or type(pages[0].get('total_count')) is not int
+                or sum(len(page['workflow_runs']) for page in pages) != pages[0]['total_count']):
+            raise ValueError('Incomplete active-run inventory; cannot assume drained')
+        for page in pages:
+            for run in page['workflow_runs']:
+                if run.get('status') in ACTIVE:
+                    runs.add(run['id'])
+                elif run.get('status') != 'completed':
+                    raise ValueError('Unknown run status; cannot assume drained')
+    # Any active run is conservatively blocking; a legacy CI run may later deploy.
+    return sorted(runs)
+
+
+def main_protected(protection):
+    checks = protection.get('required_status_checks') or {}
+    reviews = protection.get('required_pull_request_reviews') or {}
+    return all([
+        protection.get('enforce_admins', {}).get('enabled') is True,
+        checks.get('strict') is True,
+        {'context': 'tests-build', 'app_id': 15368} in checks.get('checks', []),
+        reviews.get('required_approving_review_count', 0) >= 1,
+        reviews.get('dismiss_stale_reviews') is True,
+        reviews.get('require_code_owner_reviews') is True,
+        reviews.get('require_last_push_approval') is True,
+        protection.get('required_conversation_resolution', {}).get('enabled') is True,
+        protection.get('allow_force_pushes', {}).get('enabled') is False,
+        protection.get('allow_deletions', {}).get('enabled') is False,
+    ])
+
+
+def environment_protected(environment, policies, approver):
+    rules = [r for r in environment.get('protection_rules', []) if r.get('type') == 'required_reviewers']
+    branch = environment.get('deployment_branch_policy') or {}
+    return (
+        environment.get('can_admins_bypass') is False
+        and branch.get('custom_branch_policies') is True
+        and branch.get('protected_branches') is False
+        and len(policies) == 1 and policies[0].get('name') == 'main'
+        and policies[0].get('type') == 'branch'
+        and len(rules) == 1 and rules[0].get('prevent_self_review') is True
+        and [{'type': r.get('type'), 'login': r.get('reviewer', {}).get('login')}
+             for r in rules[0].get('reviewers', [])] == [{'type': 'User', 'login': approver}]
+    )
+
+
+def observe(legacy, approver):
+    repository(legacy)
+    if not re.fullmatch(r'[A-Za-z0-9-]+', approver):
+        raise ValueError('Expected a GitHub approver login')
+    prefix = 'repos/'+REPOSITORY
+    commit = read_api(prefix+'/git/ref/heads/main')['object']['sha']
+    def source(path):
+        data = read_api(prefix+'/contents/'+path+'?ref='+commit)
+        return base64.b64decode(data['content'], validate=False).decode('utf-8')
+    owners = source('.github/CODEOWNERS')
+    workflow = source('.github/workflows/deploy.yml')
+    helper = source('tools/seratus_release.py')
+    protection = read_api(prefix+'/branches/main/protection')
+    environment = read_api(prefix+'/environments/ovh-production')
+    policies = [policy for page in read_api(prefix+'/environments/ovh-production/deployment-branch-policies?per_page=100', True)
+                for policy in page['branch_policies']]
+    old_value = read_api('repos/'+legacy+'/actions/variables/SERATUS_DEPLOY_ENABLED').get('value')
+    old_runs, new_runs = active_runs(legacy), active_runs(REPOSITORY)
+    checks = {
+        'main_protection': main_protected(protection),
+        'code_owner_policy_on_main': any(line.split()[:1] == ['*'] and '@'+approver in line.split()[1:]
+                                         for line in owners.splitlines()),
+        'environment_protection': environment_protected(environment, policies, approver),
+        'new_workflow_locked': bool(re.search(r'^\s+if:.*&& false\s*$', workflow, re.M)),
+        'new_transport_locked': bool(re.search(r'^ACTIVATION_APPROVED = False\b', helper, re.M)),
+        # Missing/unknown variable is NOT equivalent to a fenced old source.
+        'legacy_source_fenced': old_value == 'false',
+        'legacy_runs_drained': not old_runs,
+        'new_runs_drained': not new_runs,
+    }
+    return {
+        'checked_at_utc': datetime.now(timezone.utc).isoformat(),
+        'read_only': True, 'main_commit': commit, 'checks': checks,
+        'github_preflight_passed': all(checks.values()),
+        'activation_authorized': False,
+        'active_legacy_run_ids': old_runs, 'active_new_run_ids': new_runs,
+        'still_required': ['Explicit activation approval and reviewed activation PR',
+                           'Fresh server idle/lock/state and independent backup verification',
+                           'Staff acceptance and recovery/onboarding sign-off',
+                           'Restricted transport acceptance test and exact artifact review'],
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--legacy-repository', required=True)
+    parser.add_argument('--approver', required=True)
+    args = parser.parse_args()
+    try:
+        result = observe(args.legacy_repository, args.approver)
+    except (ValueError, KeyError, TypeError, OSError, subprocess.TimeoutExpired):
+        print(json.dumps({'read_only': True, 'github_preflight_passed': False,
+                          'activation_authorized': False,
+                          'reason': 'Required evidence missing or unavailable; keep both code locks'}))
+        return 1
+    print(json.dumps(result, indent=2))
+    return 0 if result['github_preflight_passed'] else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
