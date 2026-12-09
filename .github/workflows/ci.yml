@@ -1,0 +1,80 @@
+# INACTIVE in the private repository. Only the reviewed clean public tree maps
+# this template to .github/workflows/ci.yml. Never copy private workflows/ops.
+name: Public tests and build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: public-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests-build:
+    if: github.repository == 'ditrois/seratus-art-code' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      APP_ENV: testing
+      APP_DEBUG: 'false'
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
+      CACHE_STORE: array
+      CACHE_DRIVER: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+      SERATUS_INTEGRATIONS_ENABLED: 'false'
+      SERATUS_ANALYTICS_ENABLED: 'false'
+      SERATUS_ANALYTICS_MEASUREMENT_ID: ''
+      INERTIA_SSR_ENABLED: 'false'
+    steps:
+      - name: Checkout public source without persisted credentials
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: PHP 8.5 and SQLite
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2 (commit, not annotated tag)
+        with:
+          php-version: '8.5'
+          extensions: pdo_sqlite, dom, xml, xmlwriter, mbstring, zip
+          coverage: pcov
+      - name: Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Ruby for offline workflow policy tests
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1
+        with:
+          ruby-version: '3.4'
+      - name: Prepare empty runtime directories
+        run: |
+          mkdir -p bootstrap/cache storage/framework/cache/data storage/framework/sessions storage/framework/testing storage/framework/views storage/logs
+      - name: Install locked dependencies without lifecycle hooks
+        run: |
+          composer install --no-interaction --prefer-dist --no-scripts --no-plugins
+          npm ci --ignore-scripts
+      - name: Validate package and public CI policy
+        run: |
+          composer validate --strict --no-check-publish --no-plugins --no-scripts
+          python3 tools/check_public_code.py
+          python3 -m unittest discover -s tests -p 'public_*_test.py'
+      - name: Test JavaScript logic and Vue interactions
+        run: |
+          npm run test:coverage
+          npm run test:ui
+      - name: Build client and SSR bundles
+        run: npm run build
+      - name: Test PHP with synthetic SQLite data
+        run: composer test:coverage
+      - name: Check generated license notices
+        run: |
+          test -s public/build/assets/third-party-licenses.md
+          test -s public/build/assets/seratus-notices.txt
+          test -s bootstrap/ssr/assets/third-party-licenses.md
+          test -s bootstrap/ssr/assets/seratus-notices.txt

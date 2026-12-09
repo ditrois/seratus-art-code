@@ -1,0 +1,7 @@
+Date,Nilai,ID,Sumber,Keterangan
+2026-12-01,100000,CSV-QA-1,wa,QA sale
+2026-12-01,-10000,CSV-QA-1,wa,QA linked expense
+2026-12-01,5000,,,QA global income
+2026-12-01,-2000,,,QA global expense
+,5000,,,Missing date
+2026-12-01,,,,Missing amount

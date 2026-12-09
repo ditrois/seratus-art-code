@@ -1,0 +1,8 @@
+Date,Pengeluaran,Pemasukan,ID,Sumber,Keterangan
+2026-12-01,20000,,CSV-QA-1,wa,QA linked production
+2026-12-01,5000,,CSV-QA-1,,QA linked expense
+2026-12-01,1000,,NOT-FOUND,wa,QA missing parent
+2026-12-01,30000,90000,,wa,QA new transaction
+2026-12-01,4000,,,wa,QA skip unlinked source
+2026-12-01,2000,,,,QA global expense
+2026-12-01,1000,,,,
