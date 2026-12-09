@@ -16,8 +16,8 @@ def protection():
     return {
         'enforce_admins': {'enabled': True},
         'required_status_checks': {'strict': True, 'checks': [{'context': 'tests-build', 'app_id': 15368}]},
-        'required_pull_request_reviews': {'required_approving_review_count': 1, 'dismiss_stale_reviews': True,
-            'require_code_owner_reviews': True, 'require_last_push_approval': True},
+        'required_pull_request_reviews': {'required_approving_review_count': 0, 'dismiss_stale_reviews': True,
+            'require_code_owner_reviews': False, 'require_last_push_approval': False},
         'required_conversation_resolution': {'enabled': True},
         'allow_force_pushes': {'enabled': False}, 'allow_deletions': {'enabled': False},
     }
@@ -31,22 +31,25 @@ def environment():
 
 
 class CutoverPolicyTest(unittest.TestCase):
-    def test_main_requires_real_ci_app_and_human_review_even_for_admins(self):
+    def test_main_keeps_pr_and_real_ci_app_required_with_owner_approved_optional_reviews(self):
         self.assertTrue(cutover.main_protected(protection()))
         for path, value in [
             (('enforce_admins', 'enabled'), False),
             (('required_status_checks', 'strict'), False),
             (('required_status_checks', 'checks'), [{'context': 'tests-build', 'app_id': -1}]),
-            (('required_pull_request_reviews', 'required_approving_review_count'), 0),
+            (('required_pull_request_reviews', 'required_approving_review_count'), 1),
             (('required_pull_request_reviews', 'dismiss_stale_reviews'), False),
-            (('required_pull_request_reviews', 'require_code_owner_reviews'), False),
-            (('required_pull_request_reviews', 'require_last_push_approval'), False),
+            (('required_pull_request_reviews', 'require_code_owner_reviews'), True),
+            (('required_pull_request_reviews', 'require_last_push_approval'), True),
             (('required_conversation_resolution', 'enabled'), False),
             (('allow_force_pushes', 'enabled'), True), (('allow_deletions', 'enabled'), True),
         ]:
             changed = protection(); changed[path[0]][path[1]] = value
             with self.subTest(path=path): self.assertFalse(cutover.main_protected(changed))
         self.assertFalse(cutover.main_protected({}))
+        missing_pr_requirement = protection()
+        missing_pr_requirement['required_pull_request_reviews'] = None
+        self.assertFalse(cutover.main_protected(missing_pr_requirement))
 
     def test_environment_requires_different_owner_approval_and_only_main_branch(self):
         policies = [{'name': 'main', 'type': 'branch'}]

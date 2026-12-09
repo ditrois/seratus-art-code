@@ -8,11 +8,13 @@ in this public repository. Keep operational evidence in the private repository.
 
 ## Repository and deployment approvals
 
-- Protect `main`, including administrators: successful `tests-build` from the
-  GitHub Actions app, up-to-date branch, one human approval, dismiss stale reviews,
-  last-push approval, resolved conversations, no force push or branch deletion.
-- Require code-owner approval. `.github/CODEOWNERS` must actually be merged into
-  `main` before claiming deployment/CI changes are code-owner protected.
+- Protect `main`, including administrators: a pull request, successful
+  `tests-build` from the GitHub Actions app, up-to-date branch, resolved
+  conversations, no force push or branch deletion. Per the owner's permanent
+  policy, approving reviews, code-owner approval and last-push approval are not
+  mandatory. Keep the PR requirement; do not remove the whole review-rule object.
+- `.github/CODEOWNERS` nominates reviewers after it is merged into `main`;
+  it does not make their approval mandatory under this policy.
 - `ovh-production` permits exactly the **branch** `main`, not tags or wildcards.
   Require the owner's approval, prevent self-review, and prohibit admin bypass.
   A different authorized user must request a run; do not use a second identity
