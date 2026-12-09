@@ -1,0 +1,73 @@
+name: Deployment preparation (disabled)
+
+# Preparation only. Do not remove either code-level lock without an explicitly
+# approved cutover. No secrets, environments or deployment variables are created
+# by this PR. PRs/pushes never trigger this workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: Full current main SHA with successful Public tests and build
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ovh-seratus-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'ditrois/seratus-art-code' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: ovh-production
+    steps:
+      - name: Checkout workflow commit without persisted credentials
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify trusted main and successful matching CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ inputs.commit_sha }}
+        run: python3 tools/seratus_release.py verify "$CANDIDATE_SHA"
+      - name: PHP 8.5 for locked release build
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2 commit
+        with:
+          php-version: '8.5'
+          extensions: pdo_sqlite, dom, xml, xmlwriter, mbstring, zip
+          coverage: none
+      - name: Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Build release without application lifecycle hooks or credentials
+        env:
+          APP_ENV: testing
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+          SERATUS_INTEGRATIONS_ENABLED: 'false'
+          SERATUS_ANALYTICS_ENABLED: 'false'
+          INERTIA_SSR_ENABLED: 'false'
+          MAIL_MAILER: array
+          CANDIDATE_SHA: ${{ inputs.commit_sha }}
+        run: |
+          mkdir -p bootstrap/cache storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs
+          composer install --no-dev --no-scripts --no-plugins --no-interaction --prefer-dist --optimize-autoloader
+          npm ci --ignore-scripts
+          npm run build
+          python3 tools/seratus_release.py build "$CANDIDATE_SHA" "$RUNNER_TEMP/seratus-release.tar.gz"
+      - name: Recheck main then submit to existing restricted receiver
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ inputs.commit_sha }}
+          OVH_DEPLOY_HOST: ${{ vars.OVH_DEPLOY_HOST }}
+          OVH_DEPLOY_KNOWN_HOSTS: ${{ vars.OVH_DEPLOY_KNOWN_HOSTS }}
+          OVH_DEPLOY_SSH_KEY: ${{ secrets.OVH_DEPLOY_SSH_KEY }}
+        run: python3 tools/seratus_release.py deploy "$CANDIDATE_SHA" "$RUNNER_TEMP/seratus-release.tar.gz"

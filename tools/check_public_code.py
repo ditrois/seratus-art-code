@@ -33,6 +33,8 @@ EXACT = {
     'bootstrap/app.php', 'bootstrap/.gitignore', 'public/index.php', 'public/.htaccess',
     'public/robots.txt', 'public/favicon.svg', 'docs/security-hardening.md', 'docs/public-code-plan.md',
     'tools/check_public_code.py', 'docs/public-ci.yml.example', 'docs/public-code-README.md',
+    '.github/workflows/ci.yml', '.github/workflows/deploy.yml',
+    'tools/seratus_release.py', 'docs/deployment-readiness.md',
     'bootstrap/cache/.gitignore', 'database/.gitignore',
     'storage/app/.gitignore', 'storage/app/public/.gitignore', 'storage/framework/.gitignore',
     'storage/framework/cache/.gitignore', 'storage/framework/cache/data/.gitignore',

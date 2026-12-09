@@ -30,7 +30,7 @@ a scheduler, queue worker or mailbox import as part of CI.
 
 Public workflow policy tests require Ruby (YAML standard library) and Python 3:
 `python3 -m unittest discover -s tests -p 'public_*_test.py'`.
-The only workflow runs tests/build on GitHub-hosted Ubuntu, with read-only checkout
+The automatic CI workflow runs tests/build on GitHub-hosted Ubuntu, with read-only checkout
 and no project secrets, SSH, deployment, production data or artifact uploads.
 Dependency installation contacts public package registries; application integrations
 are disabled. The built-in ephemeral read-only checkout token is not a configured
@@ -42,3 +42,11 @@ See [application safeguards](docs/security-hardening.md), [MIT](LICENSE) for
 original Ditrois contributions and [third-party notices](THIRD_PARTY_NOTICES.md).
 Dependencies retain their own licenses; builds emit their notices. Analytics and
 remote fonts are off by default. This repository does not configure a live site.
+
+## Disabled deployment preparation
+
+A separate [deployment preparation workflow](.github/workflows/deploy.yml) is
+code-locked off, including an independent transport lock in its helper. It does
+not run on PRs/pushes and has no configured credentials. See the
+[activation/cutover checklist](docs/deployment-readiness.md). This preparation
+does not change the existing private production pipeline or authorize a deploy.
