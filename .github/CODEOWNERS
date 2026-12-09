@@ -1,0 +1,8 @@
+# Suggested human reviewers; approval is optional under the owner's main policy.
+* @nyomanjyotisa @Madeersani
+
+# Keep deployment, CI, and the ownership policy explicitly reviewable.
+/.github/ @nyomanjyotisa @Madeersani
+/tools/ @nyomanjyotisa @Madeersani
+/docs/deployment-readiness.md @nyomanjyotisa @Madeersani
+/docs/cutover-runbook.md @nyomanjyotisa @Madeersani

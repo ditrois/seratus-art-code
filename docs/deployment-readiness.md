@@ -1,13 +1,15 @@
 # Deployment preparation — intentionally disabled
 
 This PR prepares a manual workflow in the public application-code repository.
-It does not authorize activation, move credentials, create an environment, change
-the existing production pipeline, merge the private hardening PR, or contact OVH.
+It does not authorize activation, move credentials, change the existing
+production pipeline, merge the private hardening PR, or contact OVH. Repository
+and environment protection may be configured separately without enabling this
+workflow. See [the handover and staff-acceptance runbook](cutover-runbook.md).
 
 ## Locks and boundaries
 
 - `.github/workflows/deploy.yml` has only `workflow_dispatch` and a literal
-  literal `&& false` code lock on its sole job's repository/manual/main condition.
+  `&& false` code lock on its sole job's repository/manual/main condition.
   PRs/pushes cannot deploy, and configuration cannot remove that final false.
 - `tools/seratus_release.py` additionally sets `ACTIVATION_APPROVED = False` and
   rejects transport before reading credentials, making files or calling SSH/API.

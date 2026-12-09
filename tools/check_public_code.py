@@ -35,6 +35,7 @@ EXACT = {
     'tools/check_public_code.py', 'docs/public-ci.yml.example', 'docs/public-code-README.md',
     '.github/workflows/ci.yml', '.github/workflows/deploy.yml',
     'tools/seratus_release.py', 'docs/deployment-readiness.md',
+    '.github/CODEOWNERS', 'tools/check_cutover_readiness.py', 'docs/cutover-runbook.md',
     'bootstrap/cache/.gitignore', 'database/.gitignore',
     'storage/app/.gitignore', 'storage/app/public/.gitignore', 'storage/framework/.gitignore',
     'storage/framework/cache/.gitignore', 'storage/framework/cache/data/.gitignore',
