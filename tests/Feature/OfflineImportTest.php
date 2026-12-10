@@ -78,6 +78,58 @@ class OfflineImportTest extends TestCase
         $this->assertDatabaseHas('global_data', ['key' => 'last_shopee_email_fetch', 'value' => date('d-M-Y')]);
     }
 
+    public function test_distinct_message_uids_with_same_invoice_still_use_existing_invoice_deduplication(): void
+    {
+        GlobalData::create(['key' => 'last_shopee_email_fetch', 'value' => '2026-12-01']);
+        $mailbox = \Mockery::mock(InboundMailbox::class);
+        $mailbox->shouldReceive('searchMailbox')->twice()->andReturn([1, 2], [2]);
+        foreach ([1, 2] as $uid) {
+            $mailbox->shouldReceive('getMail')->with($uid)->once()->andReturn((object) [
+                'textHtml' => self::messages()[2][2], 'date' => '2026-12-01 10:00:00',
+            ]);
+        }
+        $this->app->instance(InboundMailbox::class, $mailbox);
+        app(FetchEmailService::class)->fetchShopee();
+        $this->assertDatabaseCount('transactions', 1);
+        $this->assertDatabaseCount('sales', 1);
+        $this->assertEquals(100000, Sale::sum('amount'));
+        $this->assertDatabaseHas('global_data', ['key' => 'last_shopee_email_fetch', 'value' => date('d-M-Y')]);
+    }
+
+    public function test_late_batch_failure_keeps_cursor_and_retry_preserves_earlier_commit_without_duplicates(): void
+    {
+        GlobalData::create(['key' => 'last_shopee_email_fetch', 'value' => '2026-12-01']);
+        $first = self::messages()[2][2];
+        $second = str_replace('261201ABCDEFGH', '261201ABCDEFGI', $first);
+        $mailbox = \Mockery::mock(InboundMailbox::class);
+        $mailbox->shouldReceive('searchMailbox')->times(4)->andReturn([1, 2]);
+        $mailbox->shouldReceive('getMail')->with(1)->twice()->andReturn((object) [
+            'textHtml' => $first, 'date' => '2026-12-01 10:00:00',
+        ]);
+        $attempt = 0;
+        $mailbox->shouldReceive('getMail')->with(2)->twice()->andReturnUsing(function () use (&$attempt, $second) {
+            if (++$attempt === 1) {
+                throw new \RuntimeException('Synthetic later-message failure');
+            }
+            return (object) ['textHtml' => $second, 'date' => '2026-12-01 10:00:00'];
+        });
+        $this->app->instance(InboundMailbox::class, $mailbox);
+        try {
+            app(FetchEmailService::class)->fetchShopee();
+            $this->fail('Expected later-message failure.');
+        } catch (\RuntimeException $error) {
+            $this->assertSame('Synthetic later-message failure', $error->getMessage());
+        }
+        $this->assertDatabaseCount('transactions', 1);
+        $this->assertDatabaseCount('sales', 1);
+        $this->assertDatabaseHas('global_data', ['key' => 'last_shopee_email_fetch', 'value' => '2026-12-01']);
+        app(FetchEmailService::class)->fetchShopee();
+        $this->assertDatabaseCount('transactions', 2);
+        $this->assertDatabaseCount('sales', 2);
+        $this->assertEquals(200000, Sale::sum('amount'));
+        $this->assertDatabaseHas('global_data', ['key' => 'last_shopee_email_fetch', 'value' => date('d-M-Y')]);
+    }
+
     #[DataProvider('messages')]
     public function test_malformed_message_is_rejected_without_data_or_cursor_changes(string $method, string $key, string $unused): void
     {

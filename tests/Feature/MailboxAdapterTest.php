@@ -11,7 +11,9 @@ use Tests\TestCase;
 use Webklex\PHPIMAP\Attribute;
 use Webklex\PHPIMAP\Client;
 use Webklex\PHPIMAP\ClientManager;
+use Webklex\PHPIMAP\Config;
 use Webklex\PHPIMAP\Folder;
+use Webklex\PHPIMAP\IMAP;
 use Webklex\PHPIMAP\Message;
 use Webklex\PHPIMAP\Query\WhereQuery;
 
@@ -153,6 +155,42 @@ class MailboxAdapterTest extends TestCase
         // A separate invocation may discover INBOX again; the failed result was
         // not cached and the previous operation did not retry itself.
         $this->assertSame([91], $adapter->searchMailbox('TEXT "Synthetic"'));
+    }
+
+    public function test_cached_real_sdk_folder_still_creates_independent_unread_queries_without_network(): void
+    {
+        $this->app['env'] = 'local';
+        config(['seratus.integrations_enabled' => true, 'seratus.mailbox.username' => 'synthetic@example.invalid', 'seratus.mailbox.password' => 'synthetic-placeholder']);
+        $client = \Mockery::mock(Client::class);
+        $client->extensions = [];
+        $client->shouldReceive('getConfig')->andReturn(Config::make([]));
+        $client->shouldReceive('getDefaultEvents')->with('message')->andReturn([]);
+        $client->shouldReceive('getDefaultEvents')->with('folder')->andReturn([]);
+        $client->shouldReceive('connect')->once()->andReturnSelf();
+        $client->shouldReceive('checkConnection')->twice()->andReturn(true);
+        $client->shouldReceive('openFolder')->with('INBOX')->twice()->andReturn([]);
+        $client->shouldNotReceive('getConnection');
+        $folder = new Folder($client, 'INBOX', '/', []);
+        $client->shouldReceive('getFolder')->with('INBOX')->once()->andReturn($folder);
+        $manager = \Mockery::mock(ClientManager::class);
+        $manager->shouldReceive('make')->once()->andReturn($client);
+        $this->app->instance(ClientManager::class, $manager);
+        $adapter = new class extends InboundMailbox {
+            public function freshQuery(): WhereQuery { return $this->query(); }
+        };
+        $first = $adapter->freshQuery();
+        $first->where('SUBJECT', 'First');
+        $second = $adapter->freshQuery();
+        $this->assertNotSame($first, $second);
+        $this->assertCount(0, $second->getQuery());
+        $second->where('SUBJECT', 'Second');
+        $this->assertSame('SUBJECT "First"', $first->generate_query());
+        $this->assertSame('SUBJECT "Second"', $second->generate_query());
+        foreach ([$first, $second] as $query) {
+            $this->assertSame(IMAP::FT_PEEK, $query->getFetchOptions());
+            $this->assertFalse($query->getFetchFlags());
+            $this->assertSame(IMAP::ST_UID, $query->getSequence());
+        }
     }
 
     private function timedAdapter(array $times): InboundMailbox
