@@ -78,7 +78,8 @@ def environment_protected(environment, policies, approver):
         and branch.get('protected_branches') is False
         and len(policies) == 1 and policies[0].get('name') == 'main'
         and policies[0].get('type') == 'branch'
-        and len(rules) == 1 and rules[0].get('prevent_self_review') is True
+        # Owner-authorized single-operator policy: manual approval still required.
+        and len(rules) == 1 and rules[0].get('prevent_self_review') is False
         and [{'type': r.get('type'), 'login': r.get('reviewer', {}).get('login')}
              for r in rules[0].get('reviewers', [])] == [{'type': 'User', 'login': approver}]
     )

@@ -7,8 +7,9 @@ false condition and sets `ACTIVATION_APPROVED = True`. It does not trigger a run
 
 Deployment remains **manual only**: matching current main, successful matching
 push/main CI, protected main, and `ovh-production` approval. PRs and pushes cannot
-deploy. Do not dispatch until the owner's environment-approval arrangement is
-explicitly resolved; never switch identities or use administrator bypass.
+deploy. The owner separately approved requesting and manually approving their
+own deployment: only self-review prevention is disabled, not the required
+reviewer, main-only policy or ban on administrator bypass.
 
 The earlier preparation description below records the pre-activation stage. Its
 two disabled code locks and lock-specific preflight apply **before this PR is

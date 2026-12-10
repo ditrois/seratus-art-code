@@ -20,9 +20,11 @@ in this public repository. Keep operational evidence in the private repository.
 - `.github/CODEOWNERS` nominates reviewers after it is merged into `main`;
   it does not make their approval mandatory under this policy.
 - `ovh-production` permits exactly the **branch** `main`, not tags or wildcards.
-  Require the owner's approval, prevent self-review, and prohibit admin bypass.
-  A different authorized user must request a run; do not use a second identity
-  to bypass this separation. An alternate approver requires explicit approval.
+  Require the owner's explicit manual approval and prohibit admin bypass.
+  The owner separately approved a single-operator policy: self-review prevention
+  is disabled, so the same owner may request and approve the run. Do not remove
+  the required reviewer or use another identity. Other policy changes still
+  require explicit approval.
 - Keep test/build CI secret-free. Do not copy administrative SSH keys or legacy
   repository tokens into the public repository. A future restricted receiver key
   belongs only to the protected production environment, after separate approval.
