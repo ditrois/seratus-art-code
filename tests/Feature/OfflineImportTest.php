@@ -62,6 +62,22 @@ class OfflineImportTest extends TestCase
         $this->assertSame(0, Transaction::count());
     }
 
+    public function test_overlapping_shopee_searches_fetch_each_uid_once(): void
+    {
+        GlobalData::create(['key' => 'last_shopee_email_fetch', 'value' => '2026-12-01']);
+        $mailbox = \Mockery::mock(InboundMailbox::class);
+        $mailbox->shouldReceive('searchMailbox')->twice()->andReturn([1, 1], [1]);
+        $mailbox->shouldReceive('getMail')->with(1)->once()->andReturn((object) [
+            'textHtml' => self::messages()[2][2], 'date' => '2026-12-01 10:00:00',
+        ]);
+        $this->app->instance(InboundMailbox::class, $mailbox);
+        app(FetchEmailService::class)->fetchShopee();
+        $this->assertDatabaseCount('transactions', 1);
+        $this->assertDatabaseCount('sales', 1);
+        $this->assertEquals(100000, Sale::sum('amount'));
+        $this->assertDatabaseHas('global_data', ['key' => 'last_shopee_email_fetch', 'value' => date('d-M-Y')]);
+    }
+
     #[DataProvider('messages')]
     public function test_malformed_message_is_rejected_without_data_or_cursor_changes(string $method, string $key, string $unused): void
     {

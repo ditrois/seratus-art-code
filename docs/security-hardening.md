@@ -38,6 +38,27 @@ business content are not sent in flash or diagnostic importer logs.
 4. Run full CI and regression tests. Separately authorize merge/deploy.
 5. Do not rotate/test old secrets or recovery codes without separate approval.
 
+## IMAP import efficiency and diagnostics
+
+The mailbox adapter keeps its successfully resolved INBOX Folder for its own
+connection instead of enumerating all mailbox folders for every search/message.
+Each operation still creates a fresh query, keeps messages unread and does not
+fetch/write flags. Search constraints and UID results are not cached across calls.
+Overlapping Shopee search results fetch each UID once; invoice deduplication,
+per-message transactions, the import lock and cursor-update rules are unchanged.
+
+Operations taking at least five seconds emit only a stage and duration. Failures
+emit stage, duration and exception class, never a search string, UID, mailbox
+address, host, credential, message content or exception object/message. Successful
+fast operations do not add logs; diagnostic logging failures do not mask the
+operation's result or original error. Existing framework exception handling is
+not replaced by this diagnostic layer.
+
+The 30-second IMAP timeout is per network operation, not a whole-import deadline.
+This change reduces avoidable requests and adds evidence for slow stages; it
+does not increase the systemd limit, add automatic retries, prove an external
+mail-server incident resolved, or authorize any live import/deployment.
+
 ## Files retained privately
 
 Root business CSVs, SQL backup, logs, app.zip, env snapshots, recovery codes and

@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Services\InboundMailbox;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 use Webklex\PHPIMAP\Attribute;
@@ -75,7 +76,7 @@ class MailboxAdapterTest extends TestCase
         $query = \Mockery::mock(WhereQuery::class);
         $manager->shouldReceive('make')->once()->with(config('seratus.mailbox'))->andReturn($client);
         $client->shouldReceive('connect')->once()->andReturnSelf();
-        $client->shouldReceive('getFolder')->with('INBOX')->twice()->andReturn($folder);
+        $client->shouldReceive('getFolder')->with('INBOX')->once()->andReturn($folder);
         $folder->shouldReceive('query')->twice()->andReturn($query);
         $query->shouldReceive('leaveUnread')->twice()->andReturnSelf();
         $query->shouldReceive('setFetchFlags')->with(false)->twice()->andReturnSelf();
@@ -96,5 +97,110 @@ class MailboxAdapterTest extends TestCase
         $this->app->instance(ClientManager::class, $manager);
         $this->expectException(\RuntimeException::class);
         (new InboundMailbox)->searchMailbox('TEXT "Synthetic"');
+    }
+
+    public function test_folder_is_reused_but_search_constraints_use_fresh_queries(): void
+    {
+        $this->app['env'] = 'local';
+        config(['seratus.integrations_enabled' => true, 'seratus.mailbox.username' => 'synthetic@example.invalid', 'seratus.mailbox.password' => 'synthetic-placeholder']);
+        $manager = \Mockery::mock(ClientManager::class);
+        $client = \Mockery::mock(Client::class);
+        $folder = \Mockery::mock(Folder::class);
+        $first = \Mockery::mock(WhereQuery::class);
+        $second = \Mockery::mock(WhereQuery::class);
+        $manager->shouldReceive('make')->once()->andReturn($client);
+        $client->shouldReceive('connect')->once()->andReturnSelf();
+        $client->shouldReceive('getFolder')->with('INBOX')->once()->andReturn($folder);
+        $folder->shouldReceive('query')->twice()->andReturn($first, $second);
+        foreach ([$first, $second] as $query) {
+            $query->shouldReceive('leaveUnread')->once()->andReturnSelf();
+            $query->shouldReceive('setFetchFlags')->with(false)->once()->andReturnSelf();
+        }
+        $first->shouldReceive('where')->with('SUBJECT', 'First')->once()->andReturnSelf();
+        $second->shouldReceive('where')->with('SUBJECT', 'Second')->once()->andReturnSelf();
+        $first->shouldReceive('search')->once()->andReturn(new Collection([91]));
+        $second->shouldReceive('search')->once()->andReturn(new Collection([105]));
+        $this->app->instance(ClientManager::class, $manager);
+        $adapter = new InboundMailbox;
+        $this->assertSame([91], $adapter->searchMailbox('SUBJECT "First"'));
+        $this->assertSame([105], $adapter->searchMailbox('SUBJECT "Second"'));
+    }
+
+    public function test_missing_inbox_is_not_cached_and_has_no_automatic_retry(): void
+    {
+        $this->app['env'] = 'local';
+        config(['seratus.integrations_enabled' => true, 'seratus.mailbox.username' => 'synthetic@example.invalid', 'seratus.mailbox.password' => 'synthetic-placeholder']);
+        $manager = \Mockery::mock(ClientManager::class);
+        $client = \Mockery::mock(Client::class);
+        $folder = \Mockery::mock(Folder::class);
+        $query = \Mockery::mock(WhereQuery::class);
+        $manager->shouldReceive('make')->once()->andReturn($client);
+        $client->shouldReceive('connect')->once()->andReturnSelf();
+        $client->shouldReceive('getFolder')->with('INBOX')->twice()->andReturn(null, $folder);
+        $folder->shouldReceive('query')->once()->andReturn($query);
+        $query->shouldReceive('leaveUnread')->once()->andReturnSelf();
+        $query->shouldReceive('setFetchFlags')->with(false)->once()->andReturnSelf();
+        $query->shouldReceive('where')->with('TEXT', 'Synthetic')->once()->andReturnSelf();
+        $query->shouldReceive('search')->once()->andReturn(new Collection([91]));
+        $this->app->instance(ClientManager::class, $manager);
+        $adapter = new InboundMailbox;
+        try {
+            $adapter->searchMailbox('TEXT "Synthetic"');
+            $this->fail('A missing INBOX must fail without retry or cursor progress.');
+        } catch (\RuntimeException $error) {
+            $this->assertSame('Seratus INBOX is unavailable.', $error->getMessage());
+        }
+        // A separate invocation may discover INBOX again; the failed result was
+        // not cached and the previous operation did not retry itself.
+        $this->assertSame([91], $adapter->searchMailbox('TEXT "Synthetic"'));
+    }
+
+    private function timedAdapter(array $times): InboundMailbox
+    {
+        return new class($times) extends InboundMailbox {
+            public function __construct(private array $times) {}
+            protected function monotonicMilliseconds(): float { return array_shift($this->times); }
+            public function measure(string $operation, \Closure $callback): mixed { return $this->observe($operation, $callback); }
+        };
+    }
+
+    public function test_fast_operations_do_not_add_routine_logs(): void
+    {
+        Log::shouldReceive('warning')->never();
+        $adapter = $this->timedAdapter([0, 4_999]);
+        $this->assertSame('synthetic', $adapter->measure('search', fn () => 'synthetic'));
+    }
+
+    public function test_slow_operation_log_contains_only_stage_and_duration(): void
+    {
+        Log::shouldReceive('warning')->once()->with('Seratus IMAP operation slow.', ['operation' => 'search', 'duration_ms' => 5_000]);
+        $adapter = $this->timedAdapter([10, 5_010]);
+        $this->assertSame(91, $adapter->measure('search', fn () => 91));
+    }
+
+    public function test_failure_log_omits_exception_message_and_preserves_original_error(): void
+    {
+        $error = new \RuntimeException('synthetic private email body and credentials');
+        Log::shouldReceive('warning')->once()->with('Seratus IMAP operation failed.',
+            ['operation' => 'connect', 'duration_ms' => 30_000, 'error_type' => 'RuntimeException']);
+        try {
+            $this->timedAdapter([0, 30_000])->measure('connect', fn () => throw $error);
+            $this->fail('The failed IMAP operation must not become a successful import.');
+        } catch (\RuntimeException $actual) {
+            $this->assertSame($error, $actual);
+        }
+    }
+
+    public function test_logging_failure_cannot_fail_a_successful_operation_or_mask_its_error(): void
+    {
+        Log::shouldReceive('warning')->twice()->andThrow(new \RuntimeException('synthetic logging failure'));
+        $this->assertSame(91, $this->timedAdapter([0, 6_000])->measure('search', fn () => 91));
+        $original = new \RuntimeException('synthetic IMAP failure');
+        try {
+            $this->timedAdapter([0, 1_000])->measure('connect', fn () => throw $original);
+            $this->fail('Expected original IMAP error.');
+        } catch (\RuntimeException $actual) {
+            $this->assertSame($original, $actual);
+        }
     }
 }

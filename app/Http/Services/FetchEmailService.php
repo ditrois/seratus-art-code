@@ -266,7 +266,8 @@ class FetchEmailService
         $mails = $mailbox->searchMailbox($searchCriteria);
         $mails2 = $mailbox->searchMailbox($searchCriteria2);
 
-        $allMails = array_merge($mails, $mails2);
+        // The two searches can overlap; fetch/parse each UID only once.
+        $allMails = array_values(array_unique(array_merge($mails, $mails2)));
 
 
         $invoicePattern = '/#(\w{14})/';
