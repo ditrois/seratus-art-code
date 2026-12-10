@@ -1,4 +1,4 @@
-"""Owner-approved manual release of matching public main after single-source handover."""
+"""Release tested current main automatically; retain a verified manual fallback."""
 import argparse
 import hashlib
 import json
@@ -23,6 +23,10 @@ MAX_ARCHIVE = 120 * 1024**2
 MAX_FILES = 50000
 
 
+class SupersededCommit(ValueError):
+    """A newer protected main exists; an older successful run is a safe no-op."""
+
+
 def sha(value):
     if not isinstance(value, str) or not re.fullmatch('[a-f0-9]{40}', value):
         raise ValueError('A full lowercase commit SHA is required')
@@ -33,14 +37,39 @@ def request_context(candidate, environ):
     sha(candidate)
     if (environ.get('GITHUB_ACTIONS') != 'true'
             or environ.get('GITHUB_REPOSITORY') != REPOSITORY
-            or environ.get('GITHUB_EVENT_NAME') != 'workflow_dispatch'
-            or environ.get('GITHUB_REF') != 'refs/heads/main'
-            or environ.get('GITHUB_SHA') != candidate):
-        raise ValueError('Only a manual run of the matching trusted main commit is eligible')
+            or environ.get('GITHUB_EVENT_NAME') not in ('workflow_dispatch', 'workflow_run')
+            or environ.get('GITHUB_REF') != 'refs/heads/main'):
+        raise ValueError('Only trusted main deployment contexts are eligible')
+    sha(environ.get('GITHUB_SHA'))
+    if environ['GITHUB_SHA'] != candidate:
+        raise ValueError('Candidate must match the trusted main workflow commit')
+    if environ['GITHUB_EVENT_NAME'] == 'workflow_dispatch':
+        return None
+    try:
+        with Path(environ['GITHUB_EVENT_PATH']).open('rb') as source:
+            raw = source.read(4 * 1024**2 + 1)
+        if len(raw) > 4 * 1024**2:
+            raise ValueError('Event data exceeds limit')
+        event = json.loads(raw)
+        trigger = event['workflow_run']
+        if not (event['repository']['full_name'] == REPOSITORY
+                and trigger['head_repository']['full_name'] == REPOSITORY
+                and trigger['event'] == 'push' and trigger['head_branch'] == 'main'
+                and trigger['head_sha'] == candidate
+                and trigger['status'] == 'completed' and trigger['conclusion'] == 'success'
+                and trigger['path'] == '.github/workflows/ci.yml'
+                and all(type(trigger[key]) is int and trigger[key] > 0
+                        for key in ('id', 'workflow_id', 'run_attempt'))):
+            raise ValueError('Untrusted triggering CI run')
+        return trigger
+    except (OSError, KeyError, TypeError, ValueError):
+        raise ValueError('Trusted successful push/main CI event data is required') from None
 
 
-def validate_ci(candidate, main, workflow, runs, jobs):
-    if (sha(candidate) != main or workflow.get('path') != '.github/workflows/ci.yml'
+def validate_ci(candidate, main, workflow, runs, jobs, trigger=None):
+    if sha(candidate) != main:
+        raise SupersededCommit('A newer main exists; do not deploy the older commit')
+    if (workflow.get('path') != '.github/workflows/ci.yml'
             or type(workflow.get('id')) is not int or workflow['id'] <= 0):
         raise ValueError('Candidate is not current main or the required CI workflow changed')
     matches = [run for run in runs if run.get('head_sha') == candidate
@@ -48,6 +77,9 @@ def validate_ci(candidate, main, workflow, runs, jobs):
     if not matches:
         raise ValueError('Matching CI run is missing')
     latest = max(matches, key=lambda run: run['id'])
+    if trigger is not None and any(trigger.get(key) != latest.get(key)
+                                   for key in ('id', 'workflow_id', 'run_attempt')):
+        raise ValueError('Trigger does not match the latest CI run and attempt')
     if not (latest.get('event') == 'push' and latest.get('head_branch') == 'main'
             and latest.get('head_repository', {}).get('full_name') == REPOSITORY
             and latest.get('status') == 'completed' and latest.get('conclusion') == 'success'):
@@ -66,7 +98,11 @@ def api(path):
 
 
 def verify(candidate, environ=None):
-    request_context(candidate, os.environ if environ is None else environ)
+    trigger = request_context(candidate, os.environ if environ is None else environ)
+    if environ is None:
+        checked_out = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+        if checked_out != candidate:
+            raise ValueError('Checked-out source does not match the tested candidate')
     prefix = 'repos/'+REPOSITORY
     main = api(prefix+'/git/ref/heads/main')['object']['sha']
     workflow = api(prefix+'/actions/workflows/ci.yml')
@@ -78,7 +114,15 @@ def verify(candidate, environ=None):
     jobs = api(prefix+'/actions/runs/'+str(latest['id'])+'/jobs?per_page=100')
     if jobs.get('total_count') != len(jobs['jobs']):
         raise ValueError('Incomplete CI jobs response')
-    return validate_ci(candidate, main, workflow, runs, jobs['jobs'])
+    return validate_ci(candidate, main, workflow, runs, jobs['jobs'], trigger)
+
+
+def select_current(candidate, environ=None):
+    try:
+        verify(candidate, environ)
+    except SupersededCommit:
+        return False
+    return True
 
 
 def digest(file):
@@ -163,6 +207,20 @@ def deploy(candidate, archive):
         options = ['ssh', '-i', str(private), '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
                    '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile='+str(hosts),
                    '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=15', 'seratus-deploy@'+host]
+        try:
+            prior = subprocess.run([*options, 'status '+candidate], capture_output=True, timeout=30)
+            if prior.returncode:
+                raise ValueError('Status unavailable')
+            state = json.loads(prior.stdout)
+            if not isinstance(state, dict):
+                raise ValueError('Invalid receiver status')
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            raise RuntimeError('Existing deployment status unavailable; do not upload or replay') from None
+        if (state.get('status') == 'success' and state.get('sha') == candidate
+                and state.get('live_sha') == candidate and state.get('asset_checks')):
+            return None  # A successful receipt already exists; never resubmit it.
+        if state.get('status') != 'unknown' or state.get('sha') != candidate:
+            raise RuntimeError('Existing deployment needs inspection; never replay automatically')
         with archive.open('rb') as source:
             try:
                 result = subprocess.run([*options, 'deploy '+sha(candidate)+' '+digest(archive)],
@@ -194,19 +252,28 @@ def deploy(candidate, archive):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation', choices=['verify', 'build', 'deploy'])
+    parser.add_argument('operation', choices=['select', 'verify', 'build', 'deploy'])
     parser.add_argument('commit_sha')
     parser.add_argument('archive', nargs='?')
     args = parser.parse_args()
-    if args.operation == 'verify':
+    if args.operation == 'select':
+        selected = select_current(args.commit_sha)
+        with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
+            output.write('deploy='+('true' if selected else 'false')+'\n')
+        print('Selected tested current main' if selected else 'Skipped superseded commit')
+    elif args.operation == 'verify':
         print('Verified matching main CI run '+str(verify(args.commit_sha)))
     elif args.archive is None:
         parser.error('archive path required')
     elif args.operation == 'build':
         print('Release SHA256 '+build(Path.cwd(), Path(args.archive), args.commit_sha))
     else:
-        print('Verified deployed commit '+deploy(args.commit_sha, args.archive))
+        result = deploy(args.commit_sha, args.archive)
+        print('Verified deployed commit '+result if result else 'Existing successful receipt; upload skipped')
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except SupersededCommit:
+        print('Skipped superseded commit; no deployment submitted')
