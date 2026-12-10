@@ -83,6 +83,33 @@ def environment_protected(environment, policies, approver):
     )
 
 
+def legacy_workflow_retired(legacy):
+    """Accept an authoritative Actions-off policy, never an endpoint error.
+
+    Deleted workflow filenames need not remain resolvable after docs-only cleanup.
+    A readable repository-wide disabled policy is stronger than disabling one
+    workflow. With Actions enabled, require complete inventory and the exact
+    legacy deploy workflow to remain manually disabled.
+    """
+    repository(legacy)
+    prefix = 'repos/'+legacy
+    settings = read_api(prefix+'/actions/permissions')
+    if type(settings.get('enabled')) is not bool:
+        raise ValueError('Unknown legacy Actions policy; cannot assume retired')
+    if settings['enabled'] is False:
+        return True
+    pages = read_api(prefix+'/actions/workflows?per_page=100', True)
+    if (not pages or type(pages[0].get('total_count')) is not int
+            or sum(len(page['workflows']) for page in pages) != pages[0]['total_count']):
+        raise ValueError('Incomplete legacy workflow inventory; cannot assume retired')
+    workflows = [w for page in pages for w in page['workflows']]
+    if (any(type(w.get('id')) is not int or w['id'] <= 0 for w in workflows)
+            or len({w['id'] for w in workflows}) != len(workflows)):
+        raise ValueError('Invalid legacy workflow inventory; cannot assume retired')
+    deploy = [w for w in workflows if w.get('path') == '.github/workflows/deploy-ovh.yml']
+    return len(deploy) == 1 and deploy[0].get('state') == 'disabled_manually'
+
+
 def observe(legacy, approver):
     repository(legacy)
     if not re.fullmatch(r'[A-Za-z0-9-]+', approver):
@@ -114,7 +141,7 @@ def observe(legacy, approver):
         'transport_approved_in_code': bool(re.search(r'^ACTIVATION_APPROVED = True\b', helper, re.M)),
         # Missing/unknown variable is NOT equivalent to a fenced old source.
         'legacy_source_fenced': old_value == 'false',
-        'legacy_workflow_disabled': read_api('repos/'+legacy+'/actions/workflows/deploy-ovh.yml').get('state') == 'disabled_manually',
+        'legacy_workflow_disabled': legacy_workflow_retired(legacy),
         'legacy_runs_drained': not old_runs,
         'new_runs_drained': not new_runs,
     }
