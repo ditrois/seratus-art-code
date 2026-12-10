@@ -14,7 +14,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register()
     {
-        //
+        // Extend also works when Laravel's console provider is loaded lazily.
+        $this->app->extend(\Illuminate\Console\Scheduling\ScheduleRunCommand::class,
+            fn () => new \App\Console\Scheduling\ImportScheduleRunCommand);
     }
 
     /**
