@@ -1,4 +1,21 @@
-# Deployment preparation — intentionally disabled
+# Approved manual deployment handover
+
+The owner has authorized a single-source cutover. This activation change may be
+merged only after a fresh independently recoverable backup, the legacy-source
+fence and complete drain have been verified. It removes the workflow's literal
+false condition and sets `ACTIVATION_APPROVED = True`. It does not trigger a run.
+
+Deployment remains **manual only**: matching current main, successful matching
+push/main CI, protected main, and `ovh-production` approval. PRs and pushes cannot
+deploy. Do not dispatch until the owner's environment-approval arrangement is
+explicitly resolved; never switch identities or use administrator bypass.
+
+The earlier preparation description below records the pre-activation stage. Its
+two disabled code locks and lock-specific preflight apply **before this PR is
+merged**, not as claims about an activated main. Use the single-writer runbook
+for the handover and inspect actual configuration for post-cutover acceptance.
+
+## Historical pre-activation preparation
 
 This PR prepares a manual workflow in the public application-code repository.
 It does not authorize activation, move credentials, change the existing

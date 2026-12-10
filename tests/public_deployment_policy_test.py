@@ -49,7 +49,7 @@ def runtime_fixture(root):
         path = root/name; path.parent.mkdir(parents=True, exist_ok=True); path.write_text('synthetic')
 
 
-class DisabledDeploymentPolicyTest(unittest.TestCase):
+class ManualDeploymentPolicyTest(unittest.TestCase):
     def test_public_manifest_includes_only_the_new_public_preparation_paths(self):
         spec = importlib.util.spec_from_file_location('public_manifest', ROOT/'tools/check_public_code.py')
         policy = importlib.util.module_from_spec(spec); spec.loader.exec_module(policy)
@@ -59,7 +59,7 @@ class DisabledDeploymentPolicyTest(unittest.TestCase):
         self.assertNotIn('.github/workflows/deploy-ovh.yml', policy.EXACT)
         self.assertTrue(policy.forbidden('.env.production'))
 
-    def test_dispatch_only_literal_disabled_job_and_read_permissions(self):
+    def test_dispatch_only_trusted_main_job_and_read_permissions(self):
         data = workflow()
         self.assertEqual({'workflow_dispatch': {'inputs': {'commit_sha': {
             'description': 'Full current main SHA with successful Public tests and build',
@@ -68,7 +68,7 @@ class DisabledDeploymentPolicyTest(unittest.TestCase):
         self.assertEqual({'group': 'ovh-seratus-production', 'cancel-in-progress': False}, data['concurrency'])
         self.assertEqual({'deploy'}, set(data['jobs']))
         job = data['jobs']['deploy']
-        self.assertEqual("github.repository == 'ditrois/seratus-art-code' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && false", job['if'])
+        self.assertEqual("github.repository == 'ditrois/seratus-art-code' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'", job['if'])
         self.assertEqual('ubuntu-latest', job['runs-on'])
         self.assertEqual({'name': 'ovh-production'}, job['environment'])
         self.assertLessEqual(job['timeout-minutes'], 20)
@@ -87,9 +87,10 @@ class DisabledDeploymentPolicyTest(unittest.TestCase):
         for step in steps:
             self.assertNotIn('${{ inputs.', step.get('run', ''))
 
-    def test_second_code_lock_rejects_before_api_key_files_or_ssh(self):
-        self.assertIs(release.ACTIVATION_APPROVED, False)
-        with patch.object(release, 'verify') as verify, patch.object(release.subprocess, 'run') as run, \
+    def test_emergency_code_stop_rejects_before_api_key_files_or_ssh(self):
+        self.assertIs(release.ACTIVATION_APPROVED, True)
+        with patch.object(release, 'ACTIVATION_APPROVED', False), \
+             patch.object(release, 'verify') as verify, patch.object(release.subprocess, 'run') as run, \
              patch.object(release.tempfile, 'TemporaryDirectory') as directory:
             with self.assertRaisesRegex(RuntimeError, 'disabled in code'):
                 release.deploy(SHA, '/synthetic/no-file.tar.gz')

@@ -1,4 +1,4 @@
-"""Generic release preparation. Transport is code-locked off pending cutover approval."""
+"""Owner-approved manual release of matching public main after single-source handover."""
 import argparse
 import hashlib
 import json
@@ -12,7 +12,7 @@ import time
 import io
 
 REPOSITORY = 'ditrois/seratus-art-code'
-ACTIVATION_APPROVED = False  # Independent of workflow inputs, variables and secrets.
+ACTIVATION_APPROVED = True  # Owner-approved cutover; keep independent emergency code stop.
 FILES = ('app', 'config', 'database/migrations', 'database/seeders', 'database/factories',
          'lang', 'resources', 'routes', 'vendor', 'public', 'bootstrap/app.php',
          'artisan', 'composer.json', 'composer.lock')
