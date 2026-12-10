@@ -1,4 +1,4 @@
-"""Read-only GitHub cutover preflight. Never deploys, fences, or changes settings.
+"""Read-only post-handover GitHub readiness. Never deploys or changes settings.
 
 Run locally with an account that can READ the legacy repository's Actions
 variable and both repositories' runs. Never give public test/build CI that token.
@@ -78,10 +78,8 @@ def environment_protected(environment, policies, approver):
         and branch.get('protected_branches') is False
         and len(policies) == 1 and policies[0].get('name') == 'main'
         and policies[0].get('type') == 'branch'
-        # Owner-authorized single-operator policy: manual approval still required.
-        and len(rules) == 1 and rules[0].get('prevent_self_review') is False
-        and [{'type': r.get('type'), 'login': r.get('reviewer', {}).get('login')}
-             for r in rules[0].get('reviewers', [])] == [{'type': 'User', 'login': approver}]
+        # Explicit owner approval: matching successful main CI now authorizes release.
+        and not rules
     )
 
 
@@ -108,10 +106,15 @@ def observe(legacy, approver):
         'code_owner_policy_on_main': any(line.split()[:1] == ['*'] and '@'+approver in line.split()[1:]
                                          for line in owners.splitlines()),
         'environment_protection': environment_protected(environment, policies, approver),
-        'new_workflow_locked': bool(re.search(r'^\s+if:.*&& false\s*$', workflow, re.M)),
-        'new_transport_locked': bool(re.search(r'^ACTIVATION_APPROVED = False\b', helper, re.M)),
+        'automatic_ci_completion_trigger': bool(re.search(r'^  workflow_run:\s*$', workflow, re.M))
+            and 'github.event.workflow_run.conclusion == \'success\'' in workflow
+            and 'github.event.workflow_run.event == \'push\'' in workflow
+            and 'github.event.workflow_run.head_branch == \'main\'' in workflow
+            and 'github.sha == github.event.workflow_run.head_sha' in workflow,
+        'transport_approved_in_code': bool(re.search(r'^ACTIVATION_APPROVED = True\b', helper, re.M)),
         # Missing/unknown variable is NOT equivalent to a fenced old source.
         'legacy_source_fenced': old_value == 'false',
+        'legacy_workflow_disabled': read_api('repos/'+legacy+'/actions/workflows/deploy-ovh.yml').get('state') == 'disabled_manually',
         'legacy_runs_drained': not old_runs,
         'new_runs_drained': not new_runs,
     }
@@ -121,10 +124,9 @@ def observe(legacy, approver):
         'github_preflight_passed': all(checks.values()),
         'activation_authorized': False,
         'active_legacy_run_ids': old_runs, 'active_new_run_ids': new_runs,
-        'still_required': ['Explicit activation approval and reviewed activation PR',
-                           'Fresh server idle/lock/state and independent backup verification',
+        'still_required': ['Fresh server idle/lock/state and independent backup verification',
                            'Staff acceptance and recovery/onboarding sign-off',
-                           'Restricted transport acceptance test and exact artifact review'],
+                           'Inspect live release/health and natural cron evidence'],
     }
 
 
@@ -138,7 +140,7 @@ def main():
     except (ValueError, KeyError, TypeError, OSError, subprocess.TimeoutExpired):
         print(json.dumps({'read_only': True, 'github_preflight_passed': False,
                           'activation_authorized': False,
-                          'reason': 'Required evidence missing or unavailable; keep both code locks'}))
+                          'reason': 'Required evidence missing or unavailable; do not deploy or change source fences'}))
         return 1
     print(json.dumps(result, indent=2))
     return 0 if result['github_preflight_passed'] else 1

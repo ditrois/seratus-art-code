@@ -26,8 +26,7 @@ def protection():
 def environment():
     return {'can_admins_bypass': False,
         'deployment_branch_policy': {'custom_branch_policies': True, 'protected_branches': False},
-        'protection_rules': [{'type': 'required_reviewers', 'prevent_self_review': False,
-            'reviewers': [{'type': 'User', 'reviewer': {'login': 'owner'}}]}]}
+        'protection_rules': [{'type': 'branch_policy'}]}
 
 
 class CutoverPolicyTest(unittest.TestCase):
@@ -51,16 +50,12 @@ class CutoverPolicyTest(unittest.TestCase):
         missing_pr_requirement['required_pull_request_reviews'] = None
         self.assertFalse(cutover.main_protected(missing_pr_requirement))
 
-    def test_environment_requires_owner_approved_single_operator_policy_and_only_main(self):
+    def test_environment_requires_owner_approved_automatic_policy_and_only_main(self):
         policies = [{'name': 'main', 'type': 'branch'}]
         self.assertTrue(cutover.environment_protected(environment(), policies, 'owner'))
         for mutate in [
             lambda e: e.update(can_admins_bypass=True),
-            lambda e: e.update(protection_rules=[]),
-            lambda e: e['protection_rules'][0].update(prevent_self_review=True),
-            lambda e: e['protection_rules'][0].pop('prevent_self_review'),
-            lambda e: e['protection_rules'][0].update(reviewers=[]),
-            lambda e: e['protection_rules'][0]['reviewers'][0]['reviewer'].update(login='other'),
+            lambda e: e.update(protection_rules=[{'type': 'required_reviewers'}]),
             lambda e: e['deployment_branch_policy'].update(protected_branches=True),
         ]:
             changed = environment(); mutate(changed)
@@ -100,14 +95,15 @@ class CutoverPolicyTest(unittest.TestCase):
             if path.endswith('/git/ref/heads/main'): return {'object': {'sha': 'a'*40}}
             if '/contents/' in path:
                 data = ('* @owner\n' if '/CODEOWNERS?' in path else
-                        "    if: github.ref == 'refs/heads/main' && false\n" if '/deploy.yml?' in path else
-                        'ACTIVATION_APPROVED = False\n')
+                        "  workflow_run:\n    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.sha == github.event.workflow_run.head_sha\n" if '/deploy.yml?' in path else
+                        'ACTIVATION_APPROVED = True\n')
                 return {'content': base64.b64encode(data.encode()).decode()}
             if path.endswith('/branches/main/protection'): return protection()
             if path.endswith('/environments/ovh-production'): return environment()
             if '/deployment-branch-policies?' in path:
                 return [{'branch_policies': [{'name': 'main', 'type': 'branch'}]}]
             if path.endswith('/actions/variables/SERATUS_DEPLOY_ENABLED'): return {'value': 'false'}
+            if path.endswith('/actions/workflows/deploy-ovh.yml'): return {'state': 'disabled_manually'}
             raise AssertionError('Unexpected API request')
         with patch.object(cutover, 'read_api', side_effect=api), patch.object(cutover, 'active_runs', return_value=[]):
             result = cutover.observe('owner/legacy', 'owner')
@@ -131,7 +127,7 @@ class CutoverPolicyTest(unittest.TestCase):
         owners = (ROOT/'.github/CODEOWNERS').read_text()
         for path in ['/.github/', '/tools/', '/docs/cutover-runbook.md']:
             self.assertIn(path, owners)
-        self.assertIn('both public deployment code locks must remain false',
+        self.assertIn('legacy deployment source must remain disabled',
                       (ROOT/'docs/cutover-runbook.md').read_text().lower())
 
     def test_legacy_must_be_different_and_canonical(self):

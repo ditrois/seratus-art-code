@@ -1,37 +1,70 @@
-# Deployment-source handover
+# Single-source deployment and acceptance
 
-The owner has separately authorized cutover. This document and the read-only
-preflight do not themselves activate deployment, retire the current source,
-change staff accounts, configure email, or modify the server. Before the approved
-activation PR merges, both public deployment code locks must remain false until
-the legacy-source fence and drain are verified. After activation, the literal
-false condition is removed and `ACTIVATION_APPROVED` is true; the workflow still
-requires manual dispatch and protected-environment approval.
+The owner authorized cutover and then automatic deployment after successful
+push/main CI. The legacy deployment source must remain disabled. Only this
+public code repository may initiate normal releases; preserve the private
+repository's history and do not merge its old hardening PR as a shortcut.
 No production credentials, account lists, addresses or server identities belong
-in this public repository. Keep operational evidence in the private repository.
+in public code. Keep operational evidence private.
 
-## Repository and deployment approvals
+## Repository and environment policy
 
-- Protect `main`, including administrators: a pull request, successful
-  `tests-build` from the GitHub Actions app, up-to-date branch, resolved
-  conversations, no force push or branch deletion. Per the owner's permanent
-  policy, approving reviews, code-owner approval and last-push approval are not
-  mandatory. Keep the PR requirement; do not remove the whole review-rule object.
-- `.github/CODEOWNERS` nominates reviewers after it is merged into `main`;
-  it does not make their approval mandatory under this policy.
-- `ovh-production` permits exactly the **branch** `main`, not tags or wildcards.
-  Require the owner's explicit manual approval and prohibit admin bypass.
-  The owner separately approved a single-operator policy: self-review prevention
-  is disabled, so the same owner may request and approve the run. Do not remove
-  the required reviewer or use another identity. Other policy changes still
-  require explicit approval.
-- Keep test/build CI secret-free. Do not copy administrative SSH keys or legacy
-  repository tokens into the public repository. A future restricted receiver key
-  belongs only to the protected production environment, after separate approval.
-- Repository administrators can still edit settings: review any later setting
-  changes. No setting here is a guarantee against a malicious repository admin.
+- Protect `main`, including administrators: PR and successful up-to-date
+  `tests-build` from the GitHub Actions app, resolved conversations, no force
+  push or deletion. The owner's existing policy does not require human/codeowner
+  PR approvals, but the PR and real CI requirements remain mandatory.
+- CODEOWNERS nominates reviewers; it is not a substitute for CI or main protection.
+- `ovh-production` permits exactly the **branch** `main`, not tags/wildcards.
+  The owner explicitly authorized releases without a required human environment
+  reviewer. Do not change other environment policies or enable admin bypass.
+- Only successful origin-repository push/main CI may auto-deploy. Preserve
+  workflow identity, run/attempt and current-SHA checks in the release helper.
+- Keep tests/build secret-free. Only transport reads the existing restricted
+  receiver key from the environment; never substitute an administrative key.
+- Repository administrators can edit settings. Review later policy changes;
+  these settings are not a guarantee against a malicious administrator.
 
-## Staff acceptance before rollout
+## Release and recovery procedure
+
+1. Keep both old-source fences in place: deployment gate false and old deploy
+   workflow disabled. A gate change does not cancel accepted work. Inspect all
+   GitHub active-run statuses/pages and receiver states/locks when changing the
+   deployment source. Unknown/interrupted/busy means stop and inspect.
+2. A push/main CI success starts `deploy.yml`; there is no manual approval gate.
+   Superseded/invalid triggers cannot upload. Before a change window, verify a
+   fresh independently recoverable offsite backup and retained rollback release.
+   The existing receiver also backs up before changing the live release.
+3. A manual fallback may request the exact current-main SHA:
+
+   ```sh
+   gh workflow run deploy.yml --ref main -f commit_sha=FULL_MAIN_SHA
+   ```
+
+   It has the same CI/context/receipt checks. A successful existing receipt skips
+   upload. Do not use reruns to replay a failed or uncertain deployment.
+4. The workflow concurrency group coordinates this repository only. Preserve
+   the receiver lock and the old-source fence. Never enable two sources to
+   troubleshoot. A release rollback stays on the selected source; returning to
+   the old source requires fencing/draining the new one first and owner approval.
+5. Inspect saved status after upload uncertainty. Never blindly resubmit, restore
+   a database or reset a journal. A database restore requires separate approval
+   and reconciliation. An emergency code stop can disable transport independently.
+6. Verify live SHA, login/assets, migration state, natural imports/deduplication
+   and backup readiness. Short samples do not prove all long-term or positive
+   import branches. Preserve Property, email and unrelated cron/data settings.
+
+The local read-only readiness check is:
+
+```sh
+python3 tools/check_cutover_readiness.py --legacy-repository OWNER/REPO --approver OWNER_LOGIN
+```
+
+It checks protected main, CODEOWNERS, the owner-approved automatic environment
+policy, deployment gates and complete active-run inventories. It makes GET calls
+only and does not authorize a release or act as a cross-repository mutex. Do not
+give public CI private-repository credentials just to run this operator check.
+
+## Staff acceptance and email boundaries
 
 | Role | Verified login and financial read | Financial writes/import/settings | User administration | Roles/permissions |
 | --- | --- | --- | --- | --- |
@@ -39,50 +72,13 @@ in this public repository. Keep operational evidence in the private repository.
 | admin | Yes | Yes | Operator accounts only | No |
 | operator | Yes | No | No | No |
 
-Synthetic HTTP login and authorization tests cover the candidate, not real staff
-passwords or browser acceptance. Preserve the current application key, database,
-user IDs, password hashes and roles; do not reseed or reset them during cutover.
-Every staff member must confirm their normal login and needed screens, without
-sharing their password with automation. Record acceptance privately.
+Synthetic tests cover these boundaries, not real staff passwords or browser
+acceptance. Preserve application key, database, IDs, password hashes and roles.
+Each staff member confirms normal login and needed screens without sharing their
+password with automation; record acceptance privately.
 
-Unverified accounts cannot enter finance screens. A changed email requires
-verification again. When the live mailer is `array`/`log`, do not promise email
-verification or password-reset delivery. Never bypass verification, mark users
-verified in bulk, or put reset links in logs/issues. First approve an actual
-mail-delivery or administrator-assisted recovery procedure, then validate it
-with the affected person. Do not change SMTP/firewall or passwords in this PR.
-
-## Single-writer handover (future approved maintenance window only)
-
-1. Approve the exact code, functional changes, staff access, artifact and recovery
-   plan. Verify an independently decryptable fresh offsite backup and retained
-   rollback release. Resolve pending review/protection failures without bypass.
-2. Leave the new workflow/helper locked. Fence the old automatic source using
-   its deployment gate. Do not disable unrelated CI, imports, backups or cron.
-3. Let every already accepted legacy run finish. A gate change does not cancel
-   queued/in-progress work. Inspect all pages/statuses on GitHub and the receiver
-   deployment states plus shared lock. Unknown, interrupted or busy means STOP.
-4. Run the following locally with existing read permission:
-
-   ```sh
-   python3 tools/check_cutover_readiness.py --legacy-repository OWNER/REPO --approver OWNER_LOGIN
-   ```
-
-   Only GET calls
-   are made. It fails closed when evidence is absent. Do not give CI extra access
-   just to run this check. A passing snapshot is not a mutex or activation permit.
-5. Recheck the fence and idle receiver immediately before the authorized switch.
-   Concurrency groups are repository-local; the receiver lock serializes work
-   but does not prevent alternating releases from two enabled sources. Keep the
-   old source fenced throughout new-source acceptance and any release rollback.
-6. Only a separate approved activation PR may remove the two code locks. Verify
-   approvals, current main CI and the exact SHA again. Submit the artifact once.
-   If upload/status is ambiguous, inspect status: never replay or restore blindly.
-7. Verify release SHA, login/assets, cron/imports, deduplication and next automatic
-   backup. Do not declare every weekly/monthly path tested from a short sample.
-8. A release rollback stays on the selected single source; database restore needs
-   separate approval and reconciliation. To return to the old source, fence and
-   drain the new one first. Never re-enable both to troubleshoot.
-
-Until this window is authorized, the legacy source remains active and no fence,
-secret installation, dispatch, server deployment, or private-PR merge is allowed.
+Unverified users cannot enter finance screens; changed emails require verification
+again. With an `array`/`log` mailer, do not promise verification/reset delivery.
+Do not bypass verification, bulk-verify users or expose reset links. SMTP,
+mail hosting, firewall, passwords and recovery/onboarding changes require their
+own approval and are not part of the automatic-deployment change.
