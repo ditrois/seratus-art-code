@@ -12,6 +12,8 @@ import subprocess
 from datetime import datetime, timezone
 
 REPOSITORY = 'ditrois/seratus-art-code'
+REPOSITORY_ID = 1489841338
+REPOSITORY_NAMES = {REPOSITORY, 'ditrois/seratus-art'}
 ACTIVE = ('queued', 'in_progress', 'waiting', 'pending', 'requested')
 
 
@@ -114,7 +116,16 @@ def observe(legacy, approver):
     repository(legacy)
     if not re.fullmatch(r'[A-Za-z0-9-]+', approver):
         raise ValueError('Expected a GitHub approver login')
-    prefix = 'repos/'+REPOSITORY
+    identity = read_api('repositories/'+str(REPOSITORY_ID))
+    if (identity.get('id') != REPOSITORY_ID or identity.get('private') is not False
+            or identity.get('full_name') not in REPOSITORY_NAMES):
+        raise ValueError('Public code repository identity changed')
+    current_repository = identity['full_name']
+    legacy_identity = read_api('repos/'+legacy)
+    if (type(legacy_identity.get('id')) is not int or legacy_identity['id'] == REPOSITORY_ID
+            or legacy_identity.get('private') is not True):
+        raise ValueError('Legacy source must remain a different private repository')
+    prefix = 'repos/'+current_repository
     commit = read_api(prefix+'/git/ref/heads/main')['object']['sha']
     def source(path):
         data = read_api(prefix+'/contents/'+path+'?ref='+commit)
@@ -127,7 +138,7 @@ def observe(legacy, approver):
     policies = [policy for page in read_api(prefix+'/environments/ovh-production/deployment-branch-policies?per_page=100', True)
                 for policy in page['branch_policies']]
     old_value = read_api('repos/'+legacy+'/actions/variables/SERATUS_DEPLOY_ENABLED').get('value')
-    old_runs, new_runs = active_runs(legacy), active_runs(REPOSITORY)
+    old_runs, new_runs = active_runs(legacy), active_runs(current_repository)
     checks = {
         'main_protection': main_protected(protection),
         'code_owner_policy_on_main': any(line.split()[:1] == ['*'] and '@'+approver in line.split()[1:]

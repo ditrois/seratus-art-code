@@ -12,6 +12,8 @@ import time
 import io
 
 REPOSITORY = 'ditrois/seratus-art-code'
+REPOSITORY_ID = 1489841338
+REPOSITORY_NAMES = {REPOSITORY, 'ditrois/seratus-art'}
 ACTIVATION_APPROVED = True  # Owner-approved cutover; keep independent emergency code stop.
 FILES = ('app', 'config', 'database/migrations', 'database/seeders', 'database/factories',
          'lang', 'resources', 'routes', 'vendor', 'public', 'bootstrap/app.php',
@@ -36,7 +38,8 @@ def sha(value):
 def request_context(candidate, environ):
     sha(candidate)
     if (environ.get('GITHUB_ACTIONS') != 'true'
-            or environ.get('GITHUB_REPOSITORY') != REPOSITORY
+            or environ.get('GITHUB_REPOSITORY') not in REPOSITORY_NAMES
+            or environ.get('GITHUB_REPOSITORY_ID') != str(REPOSITORY_ID)
             or environ.get('GITHUB_EVENT_NAME') not in ('workflow_dispatch', 'workflow_run')
             or environ.get('GITHUB_REF') != 'refs/heads/main'):
         raise ValueError('Only trusted main deployment contexts are eligible')
@@ -52,8 +55,8 @@ def request_context(candidate, environ):
             raise ValueError('Event data exceeds limit')
         event = json.loads(raw)
         trigger = event['workflow_run']
-        if not (event['repository']['full_name'] == REPOSITORY
-                and trigger['head_repository']['full_name'] == REPOSITORY
+        if not (trusted_repository(event['repository'])
+                and trusted_repository(trigger['head_repository'])
                 and trigger['event'] == 'push' and trigger['head_branch'] == 'main'
                 and trigger['head_sha'] == candidate
                 and trigger['status'] == 'completed' and trigger['conclusion'] == 'success'
@@ -81,7 +84,7 @@ def validate_ci(candidate, main, workflow, runs, jobs, trigger=None):
                                    for key in ('id', 'workflow_id', 'run_attempt')):
         raise ValueError('Trigger does not match the latest CI run and attempt')
     if not (latest.get('event') == 'push' and latest.get('head_branch') == 'main'
-            and latest.get('head_repository', {}).get('full_name') == REPOSITORY
+            and trusted_repository(latest.get('head_repository', {}))
             and latest.get('status') == 'completed' and latest.get('conclusion') == 'success'):
         raise ValueError('Latest matching main CI did not succeed')
     if (len(jobs) != 1 or jobs[0].get('name') != 'tests-build'
@@ -97,13 +100,21 @@ def api(path):
     return json.loads(subprocess.check_output(['gh', 'api', path]))
 
 
+def trusted_repository(data):
+    return (type(data.get('id')) is int and data['id'] == REPOSITORY_ID
+            and data.get('full_name') in REPOSITORY_NAMES and data.get('private') is False)
+
+
 def verify(candidate, environ=None):
     trigger = request_context(candidate, os.environ if environ is None else environ)
     if environ is None:
         checked_out = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
         if checked_out != candidate:
             raise ValueError('Checked-out source does not match the tested candidate')
-    prefix = 'repos/'+REPOSITORY
+    current_repository = api('repositories/'+str(REPOSITORY_ID))
+    if not trusted_repository(current_repository):
+        raise ValueError('Public deployment repository identity changed')
+    prefix = 'repos/'+current_repository['full_name']
     main = api(prefix+'/git/ref/heads/main')['object']['sha']
     workflow = api(prefix+'/actions/workflows/ci.yml')
     runs = api(prefix+'/actions/workflows/ci.yml/runs?branch=main&head_sha='+candidate+'&event=push&per_page=100')['workflow_runs']
