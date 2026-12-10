@@ -64,6 +64,14 @@ policy, deployment gates and complete active-run inventories. It makes GET calls
 only and does not authorize a release or act as a cross-repository mutex. Do not
 give public CI private-repository credentials just to run this operator check.
 
+After the private repository becomes docs-only, its old workflow files may be
+removed. The operator check accepts a readable repository-wide Actions-disabled
+policy without requiring a deleted workflow filename to resolve. If Actions is
+enabled, the exact legacy deployment workflow must still appear as manually
+disabled in a complete inventory. Missing/forbidden/unavailable API evidence is
+never proof of retirement. The deployment gate must remain false and accepted
+runs must still be drained. Do not disable Actions in this public repository.
+
 ## Staff acceptance and email boundaries
 
 | Role | Verified login and financial read | Financial writes/import/settings | User administration | Roles/permissions |

@@ -103,7 +103,7 @@ class CutoverPolicyTest(unittest.TestCase):
             if '/deployment-branch-policies?' in path:
                 return [{'branch_policies': [{'name': 'main', 'type': 'branch'}]}]
             if path.endswith('/actions/variables/SERATUS_DEPLOY_ENABLED'): return {'value': 'false'}
-            if path.endswith('/actions/workflows/deploy-ovh.yml'): return {'state': 'disabled_manually'}
+            if path.endswith('/actions/permissions'): return {'enabled': False}
             raise AssertionError('Unexpected API request')
         with patch.object(cutover, 'read_api', side_effect=api), patch.object(cutover, 'active_runs', return_value=[]):
             result = cutover.observe('owner/legacy', 'owner')
@@ -129,6 +129,43 @@ class CutoverPolicyTest(unittest.TestCase):
             self.assertIn(path, owners)
         self.assertIn('legacy deployment source must remain disabled',
                       (ROOT/'docs/cutover-runbook.md').read_text().lower())
+
+    def test_legacy_actions_off_does_not_require_deleted_workflow_endpoint(self):
+        with patch.object(cutover, 'read_api', return_value={'enabled': False}) as api:
+            self.assertTrue(cutover.legacy_workflow_retired('owner/legacy'))
+            api.assert_called_once_with('repos/owner/legacy/actions/permissions')
+        for policy in [{}, {'enabled': 'false'}, {'enabled': 0}]:
+            with patch.object(cutover, 'read_api', return_value=policy), self.assertRaises(ValueError):
+                cutover.legacy_workflow_retired('owner/legacy')
+        for status in ['403', '404', 'network unavailable']:
+            with patch.object(cutover, 'read_api', side_effect=ValueError(status)), self.assertRaises(ValueError):
+                cutover.legacy_workflow_retired('owner/legacy')
+
+    def test_actions_enabled_requires_disabled_legacy_workflow_in_complete_inventory(self):
+        disabled = {'id': 1, 'path': '.github/workflows/deploy-ovh.yml', 'state': 'disabled_manually'}
+        def observe(pages):
+            def read(path, paginate=False):
+                if path.endswith('/actions/permissions'): return {'enabled': True}
+                self.assertEqual('repos/owner/legacy/actions/workflows?per_page=100', path)
+                self.assertTrue(paginate)
+                return pages
+            with patch.object(cutover, 'read_api', side_effect=read):
+                return cutover.legacy_workflow_retired('owner/legacy')
+        self.assertTrue(observe([{'total_count': 2, 'workflows': [disabled]},
+                                 {'total_count': 2, 'workflows': [{'id': 2, 'path': 'ci.yml', 'state': 'active'}]}]))
+        self.assertFalse(observe([{'total_count': 0, 'workflows': []}]))
+        for state in ['active', 'unknown', 'disabled_inactivity']:
+            self.assertFalse(observe([{'total_count': 1, 'workflows': [{**disabled, 'state': state}]}]))
+        self.assertFalse(observe([{'total_count': 1, 'workflows': [{**disabled, 'path': 'other.yml'}]}]))
+        for pages in [[], [{'total_count': 1, 'workflows': []}],
+                      [{'total_count': 2, 'workflows': [disabled, disabled]}],
+                      [{'total_count': 1, 'workflows': [{**disabled, 'id': None}]}]]:
+            with self.assertRaises(ValueError): observe(pages)
+
+    def test_actions_off_never_replaces_deployment_gate_or_run_drain_checks(self):
+        response = subprocess.CompletedProcess([], 1, '', 'private details withheld')
+        with patch.object(cutover.subprocess, 'run', return_value=response), self.assertRaises(ValueError):
+            cutover.active_runs('owner/legacy')
 
     def test_legacy_must_be_different_and_canonical(self):
         self.assertEqual('owner/legacy', cutover.repository('owner/legacy'))
