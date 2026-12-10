@@ -43,10 +43,18 @@ original Ditrois contributions and [third-party notices](THIRD_PARTY_NOTICES.md)
 Dependencies retain their own licenses; builds emit their notices. Analytics and
 remote fonts are off by default. This repository does not configure a live site.
 
-## Disabled deployment preparation
+## Code and private issue tracker
 
-A separate [deployment preparation workflow](.github/workflows/deploy.yml) is
-code-locked off, including an independent transport lock in its helper. It does
-not run on PRs/pushes and has no configured credentials. See the
-[activation/cutover checklist](docs/deployment-readiness.md). This preparation
-does not change the existing private production pipeline or authorize a deploy.
+Canonical code repository: [ditrois/seratus-art](https://github.com/ditrois/seratus-art).
+Internal issues, records and operational documentation remain in
+[ditrois/seratus-art-private](https://github.com/ditrois/seratus-art-private),
+visible only to authorized staff. These links are the coordinated rename targets;
+repository IDs, issue numbers and histories are preserved. No submodule is used.
+
+## Deployment
+
+The [deployment workflow](.github/workflows/deploy.yml) releases only current
+main after matching successful public CI. Immutable repository identity guards
+allow the coordinated rename without authorizing the private issue repository.
+The private repository's Actions remain disabled. See the
+[deployment safeguards](docs/deployment-readiness.md).

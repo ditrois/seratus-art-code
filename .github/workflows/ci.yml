@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   tests-build:
-    if: github.repository == 'ditrois/seratus-art-code' && github.event.repository.private == false
+    if: github.repository_id == '1489841338' && github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:

@@ -26,14 +26,14 @@ def workflow():
 
 
 def context():
-    return {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': release.REPOSITORY,
+    return {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': release.REPOSITORY, 'GITHUB_REPOSITORY_ID': str(release.REPOSITORY_ID),
             'GITHUB_EVENT_NAME': 'workflow_dispatch', 'GITHUB_REF': 'refs/heads/main', 'GITHUB_SHA': SHA}
 
 
 def ci_inputs():
     return {'main': SHA, 'workflow': {'id': 1, 'path': '.github/workflows/ci.yml'},
             'runs': [{'id': 20, 'workflow_id': 1, 'run_attempt': 1, 'head_sha': SHA, 'event': 'push', 'head_branch': 'main',
-                      'head_repository': {'full_name': release.REPOSITORY}, 'status': 'completed', 'conclusion': 'success'}],
+                      'head_repository': {'id': release.REPOSITORY_ID, 'full_name': release.REPOSITORY, 'private': False}, 'status': 'completed', 'conclusion': 'success'}],
             'jobs': [{'name': 'tests-build', 'status': 'completed', 'conclusion': 'success',
                       'steps': [{'status': 'completed', 'conclusion': 'success'}]}]}
 
@@ -70,13 +70,14 @@ class AutomaticDeploymentPolicyTest(unittest.TestCase):
         self.assertEqual({'group': 'ovh-seratus-production', 'cancel-in-progress': False}, data['concurrency'])
         self.assertEqual({'deploy'}, set(data['jobs']))
         job = data['jobs']['deploy']
-        self.assertEqual("github.repository == 'ditrois/seratus-art-code' && "
+        self.assertEqual("github.repository_id == '1489841338' && github.event.repository.private == false && "
             "github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || "
             "(github.event_name == 'workflow_run' && github.event.workflow_run.status == 'completed' && "
             "github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && "
             "github.event.workflow_run.head_branch == 'main' && "
             "github.sha == github.event.workflow_run.head_sha && "
-            "github.event.workflow_run.head_repository.full_name == 'ditrois/seratus-art-code'))",
+            "github.event.workflow_run.head_repository.id == 1489841338 && "
+            "github.event.workflow_run.head_repository.private == false))",
             ' '.join(job['if'].split()))
         self.assertEqual({'CANDIDATE_SHA': "${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.commit_sha }}"}, job['env'])
         self.assertEqual('ubuntu-latest', job['runs-on'])
@@ -194,7 +195,7 @@ class AutomaticDeploymentPolicyTest(unittest.TestCase):
 
     def test_workflow_run_requires_successful_origin_push_main_event_and_attempt(self):
         run = {**ci_inputs()['runs'][0], 'path': '.github/workflows/ci.yml'}
-        event = {'repository': {'full_name': release.REPOSITORY}, 'workflow_run': run}
+        event = {'repository': {'id': release.REPOSITORY_ID, 'full_name': release.REPOSITORY, 'private': False}, 'workflow_run': run}
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)/'event.json'
             env = {**context(), 'GITHUB_EVENT_NAME': 'workflow_run',
@@ -299,15 +300,34 @@ class AutomaticDeploymentPolicyTest(unittest.TestCase):
 
     def test_verify_uses_read_only_api_and_matching_workflow_jobs(self):
         data = ci_inputs()
-        replies = [{'object': {'sha': SHA}}, data['workflow'], {'workflow_runs': data['runs']},
+        replies = [{'id': release.REPOSITORY_ID, 'full_name': release.REPOSITORY, 'private': False},
+                   {'object': {'sha': SHA}}, data['workflow'], {'workflow_runs': data['runs']},
                    {'total_count': 1, 'jobs': data['jobs']}]
         with patch.object(release, 'api', side_effect=replies) as api:
             self.assertEqual(20, release.verify(SHA, context()))
-            self.assertEqual(4, api.call_count)
-            self.assertTrue(all(call.args[0].startswith('repos/'+release.REPOSITORY+'/') for call in api.call_args_list))
+            self.assertEqual(5, api.call_count)
+            self.assertEqual('repositories/'+str(release.REPOSITORY_ID), api.call_args_list[0].args[0])
+            self.assertTrue(all(call.args[0].startswith('repos/'+release.REPOSITORY+'/') for call in api.call_args_list[1:]))
         replies[-1] = {'total_count': 2, 'jobs': data['jobs']}
         with patch.object(release, 'api', side_effect=replies), self.assertRaises(ValueError):
             release.verify(SHA, context())
+
+    def test_rename_is_safe_but_reusing_the_old_name_never_authorizes_private_repo(self):
+        for name in release.REPOSITORY_NAMES:
+            env = {**context(), 'GITHUB_REPOSITORY': name}
+            self.assertIsNone(release.request_context(SHA, env))
+            self.assertTrue(release.trusted_repository({'id': release.REPOSITORY_ID, 'full_name': name, 'private': False}))
+            data = ci_inputs()
+            data['runs'][0]['head_repository']['full_name'] = name
+            self.assertEqual(20, release.validate_ci(SHA, **data))
+        for values in [{'GITHUB_REPOSITORY_ID': '701911700'}, {'GITHUB_REPOSITORY_ID': ''},
+                       {'GITHUB_REPOSITORY': 'ditrois/seratus-art-private'}]:
+            with self.assertRaises(ValueError): release.request_context(SHA, {**context(), **values})
+        for meta in [{'id': 701911700, 'full_name': 'ditrois/seratus-art', 'private': True},
+                     {'id': release.REPOSITORY_ID, 'full_name': release.REPOSITORY, 'private': True}]:
+            self.assertFalse(release.trusted_repository(meta))
+            with patch.object(release, 'api', return_value=meta), self.assertRaises(ValueError):
+                release.verify(SHA, context())
 
     def test_release_contains_runtime_and_sha_not_private_data_or_uploads(self):
         with tempfile.TemporaryDirectory() as directory:

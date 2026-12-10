@@ -51,7 +51,7 @@ def validate(data):
     require(set(data.get('jobs', {})) == {'tests-build'}, 'Only one test/build job allowed')
     job = data.get('jobs', {}).get('tests-build', {})
     require(set(job) == {'if', 'runs-on', 'timeout-minutes', 'env', 'steps'}, 'Unexpected job configuration')
-    require(job.get('if') == "github.repository == 'ditrois/seratus-art-code' && github.event.repository.private == false", 'Public candidate repository guard required')
+    require(job.get('if') == "github.repository_id == '1489841338' && github.event.repository.private == false", 'Public candidate repository guard required')
     require(job.get('runs-on') == 'ubuntu-latest', 'Only GitHub-hosted Ubuntu allowed')
     require(job.get('timeout-minutes') == 15, 'Bounded test runtime required')
     require(job.get('env') == {

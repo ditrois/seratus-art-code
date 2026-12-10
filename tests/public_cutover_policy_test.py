@@ -92,6 +92,9 @@ class CutoverPolicyTest(unittest.TestCase):
 
     def test_complete_github_observation_is_never_an_activation_permit(self):
         def api(path, paginate=False):
+            if path == 'repositories/'+str(cutover.REPOSITORY_ID):
+                return {'id': cutover.REPOSITORY_ID, 'full_name': cutover.REPOSITORY, 'private': False}
+            if path == 'repos/owner/legacy': return {'id': 701911700, 'private': True}
             if path.endswith('/git/ref/heads/main'): return {'object': {'sha': 'a'*40}}
             if '/contents/' in path:
                 data = ('* @owner\n' if '/CODEOWNERS?' in path else

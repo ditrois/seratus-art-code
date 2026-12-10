@@ -26,7 +26,8 @@ concurrency:
 jobs:
   deploy:
     if: >-
-      github.repository == 'ditrois/seratus-art-code' &&
+      github.repository_id == '1489841338' &&
+      github.event.repository.private == false &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'workflow_run' &&
@@ -35,7 +36,8 @@ jobs:
         github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.head_branch == 'main' &&
         github.sha == github.event.workflow_run.head_sha &&
-        github.event.workflow_run.head_repository.full_name == 'ditrois/seratus-art-code'))
+        github.event.workflow_run.head_repository.id == 1489841338 &&
+        github.event.workflow_run.head_repository.private == false))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment:
