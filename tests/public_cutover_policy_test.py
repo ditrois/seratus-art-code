@@ -26,7 +26,7 @@ def protection():
 def environment():
     return {'can_admins_bypass': False,
         'deployment_branch_policy': {'custom_branch_policies': True, 'protected_branches': False},
-        'protection_rules': [{'type': 'required_reviewers', 'prevent_self_review': True,
+        'protection_rules': [{'type': 'required_reviewers', 'prevent_self_review': False,
             'reviewers': [{'type': 'User', 'reviewer': {'login': 'owner'}}]}]}
 
 
@@ -51,13 +51,14 @@ class CutoverPolicyTest(unittest.TestCase):
         missing_pr_requirement['required_pull_request_reviews'] = None
         self.assertFalse(cutover.main_protected(missing_pr_requirement))
 
-    def test_environment_requires_different_owner_approval_and_only_main_branch(self):
+    def test_environment_requires_owner_approved_single_operator_policy_and_only_main(self):
         policies = [{'name': 'main', 'type': 'branch'}]
         self.assertTrue(cutover.environment_protected(environment(), policies, 'owner'))
         for mutate in [
             lambda e: e.update(can_admins_bypass=True),
             lambda e: e.update(protection_rules=[]),
-            lambda e: e['protection_rules'][0].update(prevent_self_review=False),
+            lambda e: e['protection_rules'][0].update(prevent_self_review=True),
+            lambda e: e['protection_rules'][0].pop('prevent_self_review'),
             lambda e: e['protection_rules'][0].update(reviewers=[]),
             lambda e: e['protection_rules'][0]['reviewers'][0]['reviewer'].update(login='other'),
             lambda e: e['deployment_branch_policy'].update(protected_branches=True),
